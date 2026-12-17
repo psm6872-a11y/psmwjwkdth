@@ -15,8 +15,8 @@ android {
         applicationId = "com.danalla.calendar"
         minSdk = 24
         targetSdk = 36
-        versionCode = 415
-        versionName = "1.8.46"
+        versionCode = 416
+        versionName = "1.8.47"
     }
 
     signingConfigs {

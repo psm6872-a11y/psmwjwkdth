@@ -132,6 +132,9 @@ class EstimateViewModel @Inject constructor(
     val isCopyMode: Boolean
         get() = copyFromEstimateJson != null
 
+    var originalMoveInfo: String? = null
+        private set
+
     init {
         // 기존 견적서 복사 처리 인자 획득
         val copyFromEstimateJson = savedStateHandle.get<String>("copyFromEstimateJson")
@@ -256,6 +259,9 @@ class EstimateViewModel @Inject constructor(
             // UI 필드 복사 (ID는 기존 수정을 위해 originalEstimate.id 세팅)
             estimateId = originalEstimate.id 
             copiedScheduleId = originalEstimate.scheduleId
+            originalMoveInfo = originalEstimate.moveInfo.ifBlank { originalEstimate.moveType }
+                .trim()
+                .takeIf { it.isNotBlank() }
             customerName.value = originalEstimate.customerName
             phoneNumber.value = originalEstimate.phoneNumber
             departure.value = originalEstimate.departure

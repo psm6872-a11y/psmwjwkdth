@@ -414,14 +414,51 @@ fun EstimateScreen(
         }
     }
 
+    var pendingCategoryChange by remember { mutableStateOf<String?>(null) }
+
+    if (pendingCategoryChange != null && isCopyMode) {
+        val origType = viewModel.originalMoveInfo ?: moveInfo
+        val targetType = pendingCategoryChange!!
+        AlertDialog(
+            onDismissRequest = { pendingCategoryChange = null },
+            title = { Text("이사 종류 변경 확인", fontWeight = FontWeight.Bold) },
+            text = { Text("이 견적서는 ${origType}로 작성되었습니다.\n${targetType}로 변경할까요?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val selected = pendingCategoryChange!!
+                        pendingCategoryChange = null
+                        viewModel.moveType.value = selected
+                        viewModel.moveInfo.value = selected
+                        viewModel.onMoveInfoChanged()
+                        viewModel.autoSaveToFirestore()
+                        currentStep = 2
+                    }
+                ) {
+                    Text("예", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCategoryChange = null }) {
+                    Text("아니오")
+                }
+            }
+        )
+    }
+
     if (currentStep == 1) {
         Step1StartScreen(
             onCategorySelected = { type ->
-                viewModel.moveType.value = type
-                viewModel.moveInfo.value = type
-                viewModel.onMoveInfoChanged()
-                viewModel.autoSaveToFirestore()
-                currentStep = 2
+                val origType = viewModel.originalMoveInfo
+                if (isCopyMode && !origType.isNullOrBlank() && origType != type) {
+                    pendingCategoryChange = type
+                } else {
+                    viewModel.moveType.value = type
+                    viewModel.moveInfo.value = type
+                    viewModel.onMoveInfoChanged()
+                    viewModel.autoSaveToFirestore()
+                    currentStep = 2
+                }
             },
             onBack = {
                 onNavigateBack()
