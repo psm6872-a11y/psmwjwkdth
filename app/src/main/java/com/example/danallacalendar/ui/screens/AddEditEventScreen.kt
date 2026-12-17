@@ -142,11 +142,11 @@ fun AddEditEventScreen(
     var isDateSwap by remember { mutableStateOf(false) }
     var preConflictStartMillis by remember { mutableStateOf(0L) }
     var preConflictEndMillis by remember { mutableStateOf(0L) }
-    var swapTargetEvent by remember { mutableStateOf<Event?>(null) }
+    var swapTargetEvents by remember { mutableStateOf<List<Event>>(emptyList()) }
     var swapTargetTeamId by remember { mutableStateOf<Int?>(null) }
     var swapTargetSlotPos by remember { mutableStateOf<String?>(null) }
     var swapMessage by remember { mutableStateOf("") }
-    var pendingSwappedEvent by remember { mutableStateOf<Event?>(null) }
+    var pendingSwappedEvents by remember { mutableStateOf<List<Event>>(emptyList()) }
 
     var tempTeamId by remember { mutableStateOf<Int?>(null) }
     var tempIsAmSelected by remember { mutableStateOf(false) }
@@ -399,15 +399,17 @@ fun AddEditEventScreen(
                 editHistory = editHistory
             )
             val hasChanged = if (eventId != null && originalEvent != null) {
-                hasEventSubstantiallyChanged(originalEvent!!, event)
+                hasEventSubstantiallyChanged(originalEvent!!, event) || pendingSwappedEvents.isNotEmpty()
             } else {
                 true
             }
 
             if (hasChanged) {
-                pendingSwappedEvent?.let { swapped ->
-                    viewModel.updateEvent(swapped)
-                    pendingSwappedEvent = null
+                if (pendingSwappedEvents.isNotEmpty()) {
+                    pendingSwappedEvents.forEach { swapped ->
+                        viewModel.updateEvent(swapped)
+                    }
+                    pendingSwappedEvents = emptyList()
                 }
                 if (eventId == null) {
                     viewModel.addEvent(event)
@@ -1774,7 +1776,7 @@ fun AddEditEventScreen(
                             excludeEventId = eventId
                         )
                         if (conflicts.isNotEmpty()) {
-                            swapTargetEvent = conflicts.first()
+                            swapTargetEvents = conflicts
                             swapTargetTeamId = currentTeamId
                             swapTargetSlotPos = finalSlotPos
                             isDateSwap = true
@@ -1783,16 +1785,18 @@ fun AddEditEventScreen(
                             preConflictStartMillis = startMillis
                             preConflictEndMillis = endMillis
                             
-                            // Temporarily update local start/end millis so swapTargetEvent knows we want to swap to this new date
+                            // Temporarily update local start/end millis so swapTargetEvents knows we want to swap to this new date
                             val duration = endMillis - startMillis
                             startMillis = newCal.timeInMillis
                             endMillis = startMillis + duration
                             
-                            val firstConf = conflicts.first()
-                            val confTitle = firstConf.title.split("\n").firstOrNull() ?: ""
-                            swapMessage = "주의: 선택하신 날짜와 팀/시간대에 이미 확정된 일정이 있습니다.\n(기존 일정: $confTitle)\n\n어떤 작업을 수행하시겠습니까?"
+                            val confTitles = conflicts.joinToString(", ") {
+                                it.title.split("\n").firstOrNull()?.trim().orEmpty()
+                            }
+                            swapMessage = "주의: 선택하신 날짜와 팀/시간대에 이미 확정된 일정이 있습니다.\n(기존 일정: $confTitles)\n\n어떤 작업을 수행하시겠습니까?"
                             showSwapConfirmDialog = true
                         } else {
+                            pendingSwappedEvents = emptyList()
                             val duration = endMillis - startMillis
                             startMillis = newCal.timeInMillis
                             endMillis = startMillis + duration
@@ -2040,34 +2044,26 @@ fun AddEditEventScreen(
                                             excludeEventId = eventId
                                         )
                                         if (conflicts.isNotEmpty()) {
-                                            swapTargetEvent = conflicts.first()
+                                            swapTargetEvents = conflicts
                                             swapTargetTeamId = targetTeamId
                                             swapTargetSlotPos = finalSlotPos
-                                            val firstConf = conflicts.first()
-                                            val confTitle = firstConf.title.split("\n").firstOrNull() ?: ""
-                                            swapMessage = "주의: 선택하신 날짜와 팀/시간대에 이미 확정된 일정이 있습니다.\n(기존 일정: $confTitle)\n\n어떤 작업을 수행하시겠습니까?"
+                                            isDateSwap = false
+                                            val confTitles = conflicts.joinToString(", ") {
+                                                it.title.split("\n").firstOrNull()?.trim().orEmpty()
+                                            }
+                                            swapMessage = "주의: 선택하신 날짜와 팀/시간대에 이미 확정된 일정이 있습니다.\n(기존 일정: $confTitles)\n\n어떤 작업을 수행하시겠습니까?"
                                             showSwapConfirmDialog = true
                                             showChangeTeamSlotDialog = false
                                         } else {
-                                            // 충돌 없음 -> 제목 팀명 접두사 자동 치환
+                                            // 충돌 없음 -> 제목 팀명 접두사 자동 치환 및 보류 맞교환 초기화
+                                            pendingSwappedEvents = emptyList()
                                             val oldTeamName = teamId?.let { teamPrefsList.getOrNull(it - 1)?.first } ?: ""
                                             val newTeamName = teamPrefsList.getOrNull(targetTeamId - 1)?.first ?: ""
-                                            if (oldTeamName.isNotEmpty() && title.startsWith("$oldTeamName.")) {
-                                                title = title.replaceFirst("$oldTeamName.", "$newTeamName.")
-                                            } else {
-                                                val dotIndex = title.indexOf('.')
-                                                if (dotIndex in 1..10) {
-                                                    title = newTeamName + title.substring(dotIndex)
-                                                } else {
-                                                    title = "$newTeamName. $title"
-                                                }
-                                            }
+                                            title = replaceTeamPrefix(title, oldTeamName, newTeamName, addIfMissing = true)
                                             teamId = targetTeamId
                                             slotPosition = finalSlotPos
-                                            if (targetTeamId == 1) {
-                                                selectedColorHex = "#FF4CAF50"
-                                            } else if (targetTeamId == 2) {
-                                                selectedColorHex = "#FFFFEB3B"
+                                            resolveTeamColorHex(targetTeamId, teamPrefsList)?.let {
+                                                selectedColorHex = it
                                             }
                                             showChangeTeamSlotDialog = false
                                         }
@@ -2086,7 +2082,8 @@ fun AddEditEventScreen(
     }
 
     // 중복 및 맞교환 처리 다이얼로그
-    if (showSwapConfirmDialog && swapTargetEvent != null) {
+    if (showSwapConfirmDialog && swapTargetEvents.isNotEmpty()) {
+        val canSwap = eventId != null && teamId != null
         AlertDialog(
             onDismissRequest = {
                 if (isDateSwap && preConflictStartMillis > 0L) {
@@ -2094,7 +2091,7 @@ fun AddEditEventScreen(
                     endMillis = preConflictEndMillis
                 }
                 showSwapConfirmDialog = false
-                swapTargetEvent = null
+                swapTargetEvents = emptyList()
                 swapTargetTeamId = null
                 swapTargetSlotPos = null
                 isDateSwap = false
@@ -2106,119 +2103,142 @@ fun AddEditEventScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // 1. 맞교환 (Swap)
-                    Button(
-                        onClick = {
-                            val targetEvent = swapTargetEvent
-                            val targetTeam = swapTargetTeamId
-                            val targetSlot = swapTargetSlotPos
-                            if (targetEvent != null && targetTeam != null && targetSlot != null) {
-                                if (isDateSwap && preConflictStartMillis > 0L) {
-                                    // ── 날짜 맞교환 (Date Swap) ──
-                                    val myOldTeamName = teamId?.let { teamPrefsList.getOrNull(it - 1)?.first } ?: ""
-                                    val targetOldTeamName = teamPrefsList.getOrNull(targetTeam - 1)?.first ?: ""
-                                    
-                                    var newTargetTitle = targetEvent.title
-                                    if (targetOldTeamName.isNotEmpty() && newTargetTitle.startsWith("$targetOldTeamName.")) {
-                                        newTargetTitle = newTargetTitle.replaceFirst(
-                                            "$targetOldTeamName.", 
-                                            if (myOldTeamName.isNotEmpty()) "$myOldTeamName." else ""
-                                        )
-                                    }
-                                    
-                                    // 상대방 이벤트를 저장 시 함께 반영되도록 보류 (취소 시 데이터 불일치 방지)
-                                    val updatedTargetEvent = targetEvent.copy(
-                                        startMillis = preConflictStartMillis,
-                                        endMillis = preConflictEndMillis,
-                                        teamId = teamId ?: 0,
-                                        slotPosition = slotPosition ?: "",
-                                        title = newTargetTitle,
-                                        updatedAt = System.currentTimeMillis()
-                                    )
-                                    pendingSwappedEvent = updatedTargetEvent
-                                    
-                                    // 나의 타이틀 팀명 접두사를 상대방이 가졌던 팀명으로 변경
-                                    val myNewTeamName = teamPrefsList.getOrNull(targetTeam - 1)?.first ?: ""
-                                    if (myOldTeamName.isNotEmpty() && title.startsWith("$myOldTeamName.")) {
-                                        title = title.replaceFirst("$myOldTeamName.", "$myNewTeamName.")
+                    // 1. 맞교환 (Swap) — 기존 팀 배정이 있는 편집 일정에서만 노출
+                    if (canSwap) {
+                        Button(
+                            onClick = {
+                                val targets = swapTargetEvents
+                                val targetTeam = swapTargetTeamId
+                                val targetSlot = swapTargetSlotPos
+                                val myCurrentTeamId = teamId
+                                if (targets.isNotEmpty() && targetTeam != null && targetSlot != null && myCurrentTeamId != null) {
+                                    // 이전에 맞교환 보류 상태였다면 최초 원본 자리를 기준으로 교환해 중복 방지
+                                    val baseTeamId = if (pendingSwappedEvents.isNotEmpty() && originalEvent?.teamId != null) {
+                                        originalEvent!!.teamId!!
                                     } else {
-                                        val dotIndex = title.indexOf('.')
-                                        if (dotIndex in 1..10) {
-                                            title = myNewTeamName + title.substring(dotIndex)
+                                        myCurrentTeamId
+                                    }
+                                    val baseSlotPos = if (pendingSwappedEvents.isNotEmpty() && originalEvent?.slotPosition != null) {
+                                        originalEvent!!.slotPosition!!
+                                    } else {
+                                        slotPosition ?: "both"
+                                    }
+                                    val baseDateMillis = if (isDateSwap && preConflictStartMillis > 0L) {
+                                        if (pendingSwappedEvents.isNotEmpty() && originalEvent != null) {
+                                            originalEvent!!.startMillis
                                         } else {
-                                            title = "$myNewTeamName. $title"
+                                            preConflictStartMillis
+                                        }
+                                    } else {
+                                        startMillis
+                                    }
+
+                                    val myOldTeamName = teamPrefsList.getOrNull(baseTeamId - 1)?.first ?: ""
+                                    val targetOldTeamName = teamPrefsList.getOrNull(targetTeam - 1)?.first ?: ""
+                                    val targetNewColorHex = resolveTeamColorHex(baseTeamId, teamPrefsList)
+                                    val now = System.currentTimeMillis()
+
+                                    if (isDateSwap && preConflictStartMillis > 0L) {
+                                        // ── 날짜 맞교환 (Date Swap) ──
+                                        val updatedTargets = targets.map { targetEvent ->
+                                            val (movedStart, movedEnd) = moveEventToDateKeepingTime(targetEvent, baseDateMillis)
+                                            val newTargetSlot = if (targets.size >= 2 && baseSlotPos == "both") {
+                                                targetEvent.slotPosition ?: baseSlotPos
+                                            } else {
+                                                baseSlotPos
+                                            }
+                                            val newTargetTitle = replaceTeamPrefix(
+                                                currentTitle = targetEvent.title,
+                                                oldTeamName = targetOldTeamName,
+                                                newTeamName = myOldTeamName,
+                                                addIfMissing = false
+                                            )
+                                            targetEvent.copy(
+                                                startMillis = movedStart,
+                                                endMillis = movedEnd,
+                                                teamId = baseTeamId,
+                                                slotPosition = newTargetSlot,
+                                                title = newTargetTitle,
+                                                colorHex = if (baseTeamId != targetTeam && targetNewColorHex != null) targetNewColorHex else targetEvent.colorHex,
+                                                updatedAt = now
+                                            )
+                                        }
+                                        pendingSwappedEvents = updatedTargets
+
+                                        // 내 슬롯도 상대방 슬롯과 일관되게 반영 (1:1 교환 시 상대 슬롯 승계)
+                                        if (targets.size == 1) {
+                                            targets.first().slotPosition?.takeIf { it.isNotBlank() }?.let {
+                                                slotPosition = it
+                                            }
+                                        }
+                                        // 같은 팀 날짜 맞교환 시 팀명 중복 추가 방지 (다른 팀일 때만 치환)
+                                        title = replaceTeamPrefix(
+                                            currentTitle = title,
+                                            oldTeamName = myOldTeamName,
+                                            newTeamName = targetOldTeamName,
+                                            addIfMissing = false
+                                        )
+                                    } else {
+                                        // ── 팀/시간대 맞교환 (Team/Slot Swap) ──
+                                        val updatedTargets = targets.map { targetEvent ->
+                                            val (movedStart, movedEnd) = if (pendingSwappedEvents.isNotEmpty() && originalEvent != null) {
+                                                moveEventToDateKeepingTime(targetEvent, originalEvent!!.startMillis)
+                                            } else {
+                                                targetEvent.startMillis to targetEvent.endMillis
+                                            }
+                                            val newTargetSlot = if (targets.size >= 2 && baseSlotPos == "both") {
+                                                targetEvent.slotPosition ?: baseSlotPos
+                                            } else {
+                                                baseSlotPos
+                                            }
+                                            val newTargetTitle = replaceTeamPrefix(
+                                                currentTitle = targetEvent.title,
+                                                oldTeamName = targetOldTeamName,
+                                                newTeamName = myOldTeamName,
+                                                addIfMissing = false
+                                            )
+                                            targetEvent.copy(
+                                                startMillis = movedStart,
+                                                endMillis = movedEnd,
+                                                teamId = baseTeamId,
+                                                slotPosition = newTargetSlot,
+                                                title = newTargetTitle,
+                                                colorHex = targetNewColorHex ?: targetEvent.colorHex,
+                                                updatedAt = now
+                                            )
+                                        }
+                                        pendingSwappedEvents = updatedTargets
+
+                                        // 나의 타이틀 팀명 접두사를 상대방 팀명으로 변경
+                                        title = replaceTeamPrefix(
+                                            currentTitle = title,
+                                            oldTeamName = myOldTeamName,
+                                            newTeamName = targetOldTeamName,
+                                            addIfMissing = true
+                                        )
+
+                                        // 나의 배정 정보를 업데이트 (로컬 상태)
+                                        teamId = targetTeam
+                                        slotPosition = targetSlot
+                                        resolveTeamColorHex(targetTeam, teamPrefsList)?.let {
+                                            selectedColorHex = it
                                         }
                                     }
-                                    
-                                    Toast.makeText(context, "일정 날짜가 맞교환 되었습니다.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    // ── 기존 팀/시간대 맞교환 ──
-                                    // 상대방 이벤트의 기존 타이틀의 팀명을 현재 나의 기존 팀명으로 변경
-                                    val myOldTeamName = teamId?.let { teamPrefsList.getOrNull(it - 1)?.first } ?: ""
-                                    val targetOldTeamName = teamPrefsList.getOrNull(targetTeam - 1)?.first ?: ""
-                                    
-                                    var newTargetTitle = targetEvent.title
-                                    if (targetOldTeamName.isNotEmpty() && newTargetTitle.startsWith("$targetOldTeamName.")) {
-                                        newTargetTitle = newTargetTitle.replaceFirst(
-                                            "$targetOldTeamName.", 
-                                            if (myOldTeamName.isNotEmpty()) "$myOldTeamName." else ""
-                                        )
-                                    }
-                                    
-                                    // 상대방 이벤트를 저장 시 함께 반영되도록 보류 (취소 시 데이터 불일치 방지)
-                                    val myOldTeamColorLong = teamId?.let { teamPrefsList.getOrNull(it - 1)?.second }
-                                    val targetNewColorHex = if (myOldTeamColorLong != null) {
-                                        String.format("#%08X", myOldTeamColorLong)
-                                    } else {
-                                        targetEvent.colorHex
-                                    }
-                                    pendingSwappedEvent = targetEvent.copy(
-                                        teamId = teamId ?: 0,
-                                        slotPosition = slotPosition ?: "",
-                                        title = newTargetTitle,
-                                        colorHex = targetNewColorHex,
-                                        updatedAt = System.currentTimeMillis()
-                                    )
-                                    
-                                    // 나의 타이틀 팀명 접두사를 상대방이 가졌던 팀명으로 변경
-                                    val myNewTeamName = teamPrefsList.getOrNull(targetTeam - 1)?.first ?: ""
-                                    if (myOldTeamName.isNotEmpty() && title.startsWith("$myOldTeamName.")) {
-                                        title = title.replaceFirst("$myOldTeamName.", "$myNewTeamName.")
-                                    } else {
-                                        val dotIndex = title.indexOf('.')
-                                        if (dotIndex in 1..10) {
-                                            title = myNewTeamName + title.substring(dotIndex)
-                                        } else {
-                                            title = "$myNewTeamName. $title"
-                                        }
-                                    }
-                                    
-                                    // 나의 배정 정보를 업데이트 (로컬 상태)
-                                    teamId = targetTeam
-                                    slotPosition = targetSlot
-                                    val myNewTeamColorLong = teamPrefsList.getOrNull(targetTeam - 1)?.second
-                                    if (myNewTeamColorLong != null) {
-                                        selectedColorHex = String.format("#%08X", myNewTeamColorLong)
-                                    } else if (targetTeam == 1) {
-                                        selectedColorHex = "#FF4CAF50"
-                                    } else if (targetTeam == 2) {
-                                        selectedColorHex = "#FFFFEB3B"
-                                    }
-                                    
-                                    Toast.makeText(context, "일정이 맞교환 되었습니다.", Toast.LENGTH_SHORT).show()
+
+                                    Toast.makeText(context, "저장 버튼을 누르면 맞교환이 반영됩니다.", Toast.LENGTH_SHORT).show()
                                 }
-                            }
-                            showSwapConfirmDialog = false
-                            swapTargetEvent = null
-                            swapTargetTeamId = null
-                            swapTargetSlotPos = null
-                            isDateSwap = false
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("맞교환 (Swap)", fontWeight = FontWeight.Bold)
+                                showSwapConfirmDialog = false
+                                swapTargetEvents = emptyList()
+                                swapTargetTeamId = null
+                                swapTargetSlotPos = null
+                                isDateSwap = false
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("맞교환 (Swap)", fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     // 2. 동시 배정 (Double-book)
@@ -2227,31 +2247,26 @@ fun AddEditEventScreen(
                             val targetTeam = swapTargetTeamId
                             val targetSlot = swapTargetSlotPos
                             if (targetTeam != null && targetSlot != null) {
+                                pendingSwappedEvents = emptyList()
                                 val myOldTeamName = teamId?.let { teamPrefsList.getOrNull(it - 1)?.first } ?: ""
                                 val myNewTeamName = teamPrefsList.getOrNull(targetTeam - 1)?.first ?: ""
-                                
-                                if (myOldTeamName.isNotEmpty() && title.startsWith("$myOldTeamName.")) {
-                                    title = title.replaceFirst("$myOldTeamName.", "$myNewTeamName.")
-                                } else {
-                                    val dotIndex = title.indexOf('.')
-                                    if (dotIndex in 1..10) {
-                                        title = myNewTeamName + title.substring(dotIndex)
-                                    } else {
-                                        title = "$myNewTeamName. $title"
-                                    }
+                                if (!isDateSwap) {
+                                    title = replaceTeamPrefix(
+                                        currentTitle = title,
+                                        oldTeamName = myOldTeamName,
+                                        newTeamName = myNewTeamName,
+                                        addIfMissing = true
+                                    )
                                 }
-                                
                                 teamId = targetTeam
                                 slotPosition = targetSlot
-                                if (targetTeam == 1) {
-                                    selectedColorHex = "#FF4CAF50"
-                                } else if (targetTeam == 2) {
-                                    selectedColorHex = "#FFFFEB3B"
+                                resolveTeamColorHex(targetTeam, teamPrefsList)?.let {
+                                    selectedColorHex = it
                                 }
                                 Toast.makeText(context, "동시 배정되었습니다.", Toast.LENGTH_SHORT).show()
                             }
                             showSwapConfirmDialog = false
-                            swapTargetEvent = null
+                            swapTargetEvents = emptyList()
                             swapTargetTeamId = null
                             swapTargetSlotPos = null
                             isDateSwap = false
@@ -2271,7 +2286,7 @@ fun AddEditEventScreen(
                                 endMillis = preConflictEndMillis
                             }
                             showSwapConfirmDialog = false
-                            swapTargetEvent = null
+                            swapTargetEvents = emptyList()
                             swapTargetTeamId = null
                             swapTargetSlotPos = null
                             isDateSwap = false
@@ -2697,6 +2712,105 @@ fun PhoneInputField(
         ),
         modifier = modifier.fillMaxWidth()
     )
+}
+
+fun resolveTeamColorHex(
+    targetTeamId: Int,
+    teamPrefsList: List<Pair<String, Long>>
+): String? {
+    val colorLong = teamPrefsList.getOrNull(targetTeamId - 1)?.second
+    return when {
+        colorLong != null -> String.format("#%08X", colorLong)
+        targetTeamId == 1 -> "#FF4CAF50"
+        targetTeamId == 2 -> "#FFFFEB3B"
+        else -> null
+    }
+}
+
+fun replaceTeamPrefix(
+    currentTitle: String,
+    oldTeamName: String,
+    newTeamName: String,
+    addIfMissing: Boolean
+): String {
+    if (oldTeamName == newTeamName) return currentTitle
+    if (oldTeamName.isNotEmpty() && currentTitle.startsWith("$oldTeamName.")) {
+        return currentTitle.replaceFirst(
+            "$oldTeamName.",
+            if (newTeamName.isNotEmpty()) "$newTeamName." else ""
+        )
+    }
+    if (oldTeamName.isNotEmpty() && currentTitle.startsWith("$oldTeamName ")) {
+        return currentTitle.replaceFirst(
+            "$oldTeamName ",
+            if (newTeamName.isNotEmpty()) "$newTeamName " else ""
+        )
+    }
+    val dotIndex = currentTitle.indexOf('.')
+    if (dotIndex in 1..10 && newTeamName.isNotEmpty()) {
+        return newTeamName + currentTitle.substring(dotIndex)
+    }
+    return if (addIfMissing && newTeamName.isNotEmpty()) {
+        "$newTeamName. $currentTitle"
+    } else {
+        currentTitle
+    }
+}
+
+fun moveEventToDateKeepingTime(event: Event, targetDateMillis: Long): Pair<Long, Long> {
+    val targetCal = Calendar.getInstance().apply { timeInMillis = targetDateMillis }
+    val targetYear = targetCal.get(Calendar.YEAR)
+    val targetMonth = targetCal.get(Calendar.MONTH)
+    val targetDay = targetCal.get(Calendar.DAY_OF_MONTH)
+
+    if (event.isAllDay) {
+        val origStartCal = Calendar.getInstance().apply {
+            timeInMillis = event.startMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val origEndCal = Calendar.getInstance().apply {
+            timeInMillis = event.endMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val daySpan = ((origEndCal.timeInMillis - origStartCal.timeInMillis) / (24 * 60 * 60 * 1000L))
+            .toInt()
+            .coerceAtLeast(0)
+
+        val newStartCal = Calendar.getInstance().apply {
+            set(targetYear, targetMonth, targetDay, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val newEndCal = Calendar.getInstance().apply {
+            timeInMillis = newStartCal.timeInMillis
+            add(Calendar.DAY_OF_YEAR, daySpan)
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+        return newStartCal.timeInMillis to newEndCal.timeInMillis
+    } else {
+        val origStartCal = Calendar.getInstance().apply { timeInMillis = event.startMillis }
+        val duration = (event.endMillis - event.startMillis).coerceAtLeast(0L)
+        val newStartCal = Calendar.getInstance().apply {
+            set(
+                targetYear,
+                targetMonth,
+                targetDay,
+                origStartCal.get(Calendar.HOUR_OF_DAY),
+                origStartCal.get(Calendar.MINUTE),
+                origStartCal.get(Calendar.SECOND)
+            )
+            set(Calendar.MILLISECOND, origStartCal.get(Calendar.MILLISECOND))
+        }
+        return newStartCal.timeInMillis to (newStartCal.timeInMillis + duration)
+    }
 }
 
 fun hasEventSubstantiallyChanged(orig: Event, newEvent: Event): Boolean {
